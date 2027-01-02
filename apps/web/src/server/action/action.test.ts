@@ -140,6 +140,11 @@ describe.skipIf(!hasDatabase)('the wrapper (as the restro_app role)', () => {
         async ({ actor }) => ({ ok: true as const, actor }),
       )
     const { staff } = org.venues[0]
+    await owner.query(
+      `update restro.staff_members set pin_hmac = $2, pin_sealed = 'not used',
+              pin_set_at = now() - interval '1 hour' where id = $1`,
+      [staff, 'f'.repeat(64)],
+    )
     const name = (id: string | null) =>
       owner.query(
         `update restro.shared_devices set person_staff_member_id = $2::text,

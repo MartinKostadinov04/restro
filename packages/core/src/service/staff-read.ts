@@ -39,7 +39,7 @@ import {
 import { ownersWhoCanSignIn } from './owners'
 import { DEFAULT_ROLE_KINDS, DEFAULT_ROLE_NAMES, type DefaultRoleKind } from './permissions'
 import { mayChangePerson, mayGive } from './power'
-import { rolesHeld } from './roles-held'
+import { ROLE_COLUMNS, rolesHeld } from './roles-held'
 import { defaultKindOf, SHIPPED_KIND } from './shipped-roles'
 import { fitsATablet } from './staff'
 import { type EverybodysRole, rolesOfEverybody } from './team-read'
@@ -212,7 +212,7 @@ export async function readStaffSettings(
 
     const held = await rolesOfEverybody(tx)
     const stored: StoredRole[] = await tx
-      .select()
+      .select(ROLE_COLUMNS)
       .from(roles)
       .where(
         and(
@@ -455,7 +455,7 @@ async function rolesForTablet(
   covers: (keys: readonly string[]) => boolean,
 ): Promise<TabletRoleView[]> {
   const stored = await tx
-    .select()
+    .select(ROLE_COLUMNS)
     .from(roles)
     .where(and(or(eq(roles.venueId, venueId), isNull(roles.venueId)), isNull(roles.archivedAt)))
     .orderBy(asc(roles.createdAt), asc(roles.id))

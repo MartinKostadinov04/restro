@@ -53,7 +53,7 @@ describe('a refund the provider holds (#1398)', () => {
 
   it.each([
     ['held', { pendingAt: at }, true],
-    // Written by the app before migration 0107, on a refund this one found held.
+    // Written by the app before migration 0108, on a refund this one found held.
     ['held, with a confirmation beside it', { pendingAt: at, confirmedAt: at }, true],
     ['made', { confirmedAt: at }, false],
     ['held, then failed', { pendingAt: at, failedAt: at }, false],

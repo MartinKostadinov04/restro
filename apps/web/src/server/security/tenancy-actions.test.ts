@@ -18,7 +18,7 @@ import * as venues from '@/server/venues-actions'
 
 import { serverActions } from '../access-record/doors'
 import { getPool } from '../db'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { asked, refusingFetch, seen } from './attack-session'
 import { ATTACKS, type Attack, MIXED } from './attack-table'
 import {
@@ -29,6 +29,7 @@ import {
   rowsMentioning,
   type SeededOrg,
   seedOrg,
+  useAttackEnvironment,
 } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
@@ -120,11 +121,7 @@ describe.skipIf(!hasDatabase)('organisation B against organisation A (as restro_
   }
 
   beforeAll(async () => {
-    useTestServerEnvironment()
-    // The booking link's key, so the payment link's attack reaches the booking's own check.
-    process.env.GUEST_LINK_KEY ??= `attack-test-guest-link-key-${'k'.repeat(32)}`
-    process.env.WORKER_REVEAL_URL = 'http://localhost:9/attack-no-worker'
-    process.env.REVEAL_SERVICE_TOKEN = 'attack-test-token-attack-test-token-000'
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()

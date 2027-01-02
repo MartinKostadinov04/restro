@@ -1,7 +1,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
-import { changedKeys, withDependents, withNeeds } from './closure'
+import { changedKeys, countedKeys, withDependents, withNeeds } from './closure'
 import { SHIPPED_ROLES, shippedRole } from './index'
 import { PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from './list'
 
@@ -47,5 +47,21 @@ describe('what a tick brings along', () => {
       if (kind === 'shared_tablet') continue
       expect(new Set(withNeeds(permissions)), kind).toEqual(new Set(permissions))
     }
+  })
+})
+
+describe('a role stored with the night’s money and without the tips it shows', () => {
+  it('is read without the money, and never with the tips', () => {
+    expect(countedKeys(['records.night', 'records.money', 'a.later_one'])).toEqual([
+      'records.night',
+      'a.later_one',
+    ])
+    const both = ['records.night', 'records.tips', 'records.money']
+    expect(countedKeys(both)).toEqual(both)
+  })
+
+  it('ticks and unticks the two together', () => {
+    expect(withNeeds(['records.money'])).toContain('records.tips')
+    expect(withDependents(['records.tips'])).toContain('records.money')
   })
 })

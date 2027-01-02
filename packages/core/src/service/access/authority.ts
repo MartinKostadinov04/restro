@@ -33,18 +33,19 @@ export interface PlacePerson extends Omit<MenuPerson, 'account'> {
 const RESTRO_AUTHOR = 'system'
 
 /**
- * True for the author this person's changes are recorded under. A person named on a tablet is
- * recorded under the account the tablet is signed in with, as the change log does today.
+ * The author this person's changes are recorded under, or undefined for somebody who writes nothing.
+ * A person named on a tablet is recorded under the account the tablet is signed in with, as the
+ * change log does today.
  */
-function writesAs({ actor, account }: Pick<MenuPerson, 'actor' | 'account'>, author: string) {
+function authorOf({ actor, account }: Pick<MenuPerson, 'actor' | 'account'>): string | undefined {
   switch (actor.kind) {
     case 'user':
     case 'operator':
-      return author === actorText(actor)
+      return actorText(actor)
     case 'staff':
-      return account !== undefined && author === account
+      return account
     default:
-      return false
+      return undefined
   }
 }
 
@@ -54,14 +55,17 @@ function personAuthority<P extends Purpose>(
   more: { readonly fromVenueId?: string; readonly asRestro?: boolean } = {},
 ): Authority<P> {
   const { tenantId, venueId, actor } = person
+  const author = authorOf(person)
   return makeAuthority({
     purpose,
     tenantId,
     venueId,
     fromVenueId: more.fromVenueId ?? null,
-    signs: (source, author) =>
+    author,
+    signs: (source, stated) =>
       source === 'manual' &&
-      (writesAs(person, author) || (more.asRestro === true && author === RESTRO_AUTHOR)),
+      ((author !== undefined && stated === author) ||
+        (more.asRestro === true && stated === RESTRO_AUTHOR)),
     asks: {
       access: async (tx) => (await standingIn(tx as ReadOnly, { tenantId, actor })).access,
     },
@@ -132,6 +136,7 @@ function signsNothing({
     purpose: 'edit',
     tenantId,
     venueId,
+    author: authorOf({ actor }),
     signs: () => false,
     asks: {
       access: async (tx) =>

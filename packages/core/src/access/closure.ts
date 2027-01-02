@@ -6,6 +6,17 @@ import { PERMISSION_KEYS, PERMISSION_LIST, type PermissionKey } from './list'
 
 const needsOf = (key: PermissionKey): readonly string[] => PERMISSION_LIST[key].needs
 
+/**
+ * What a stored role counts for. The night's money shows the tips in its totals, so it counts only
+ * in a role that has the tips too. A role stored with the one alone, from before it needed the other,
+ * is read without it, and the next save of that role writes it so; it never gains the tips.
+ */
+export function countedKeys(stored: readonly string[]): readonly string[] {
+  return stored.includes('records.money') && !stored.includes('records.tips')
+    ? stored.filter((key) => key !== 'records.money')
+    : stored
+}
+
 /** These permissions and everything they need, in the list's order. */
 export function withNeeds(keys: Iterable<PermissionKey>): PermissionKey[] {
   const all = new Set<string>(keys)

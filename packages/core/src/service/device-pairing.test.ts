@@ -383,6 +383,43 @@ describe.skipIf(!hasDatabase)('pairing a bar tablet (as the restro_app role)', (
     expect(await tryCode(code)).toMatchObject({ status: 'refused', code: 'code_wrong' })
   }, 60_000)
 
+  it('one code on two tablets at once pairs one of them', async () => {
+    const { code, deviceId } = await issue()
+    const tablets = [await tablet(), await tablet()]
+    const results = await world.saveTogether(
+      tablets.map((account) => () => pair(account, deviceId, code)),
+    )
+    expect(results.map(({ status }) => status).sort()).toEqual(['accepted', 'refused'])
+    const paired = tablets[results.findIndex(({ status }) => status === 'accepted')]
+    expect(await deviceRow(deviceId)).toMatchObject({ account_user_id: paired?.userId })
+  }, 60_000)
+
+  it('codes made at once are counted together: five wait, not one more', async () => {
+    for (let i = 0; i < DEVICE_CODE_LIVE_MAX - 2; i++) await issue(`Tablet ${i + 1}`)
+    const made = Array.from({ length: 4 }, () => generateDeviceCode())
+    await world.saveTogether(
+      made.map((code) => () => {
+        secrets.push(code, formatDeviceCode(code), deviceCodeHash(KEY, code))
+        return run(
+          {
+            type: 'device.code_issue',
+            name: 'At once',
+            selector: deviceCodeSelector(code),
+            codeHash: deviceCodeHash(KEY, code),
+          },
+          'staff',
+          owner(),
+        )
+      }),
+    )
+    const { rows } = await world.owner.query(
+      `select count(*)::int as waiting from restro.device_pairing_codes
+        where tenant_id = $1 and ended_at is null`,
+      [world.tenantId],
+    )
+    expect(rows).toEqual([{ waiting: DEVICE_CODE_LIVE_MAX }])
+  }, 60_000)
+
   it('keeps at most five codes waiting per organisation, at any of its venues', async () => {
     const waiting = []
     for (let i = 0; i < DEVICE_CODE_LIVE_MAX; i++) waiting.push(await issue(`Tablet ${i + 1}`))

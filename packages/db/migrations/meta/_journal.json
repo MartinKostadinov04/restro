@@ -754,8 +754,15 @@
     {
       "idx": 107,
       "version": "7",
-      "when": 1798893136798,
-      "tag": "0107_furry_ma_gnuci",
+      "when": 1798890777155,
+      "tag": "0107_log_by_service_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1798894677745,
+      "tag": "0108_fast_firedrake",
       "breakpoints": true
     }
   ]

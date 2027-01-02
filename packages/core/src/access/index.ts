@@ -19,7 +19,7 @@ export type {
   Who,
 } from './closed'
 export { proves } from './closed'
-export { changedKeys, withDependents, withNeeds } from './closure'
+export { changedKeys, countedKeys, withDependents, withNeeds } from './closure'
 export * from './entry'
 export * from './list'
 export * from './shipped'

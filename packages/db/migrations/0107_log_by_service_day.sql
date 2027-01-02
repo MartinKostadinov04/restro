@@ -1,0 +1,1 @@
+CREATE INDEX "log_entries_venue_date_seq_idx" ON "restro"."log_entries" USING btree ("venue_id","service_date","seq");

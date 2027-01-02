@@ -277,20 +277,20 @@ export const setLiveMenuAction = action(
       person,
       'menu_set_live_failed',
       venue,
-      async (tenantId, { actor, trace }, signIn) => {
-        const publish: JobPayload<typeof JOB_NAMES.publishMenu> = {
-          tenantId: tenantId as TenantId,
-          menuId: menu,
-          venueId: venue,
-          reason: 'manual',
-          actor,
-        }
+      async (tenantId, { trace }, signIn) => {
         const result = await setLiveMenu(
           getPool(),
           await placeAuthorityOf({ ...signIn, venueId: venue }),
           { venueId: venue, menuId: menu },
           trace,
-          async (queue) => {
+          async (queue, actor) => {
+            const publish: JobPayload<typeof JOB_NAMES.publishMenu> = {
+              tenantId: tenantId as TenantId,
+              menuId: menu,
+              venueId: venue,
+              reason: 'manual',
+              actor,
+            }
             try {
               await enqueueJobIn(queue, JOB_NAMES.publishMenu, publish)
             } catch (error) {

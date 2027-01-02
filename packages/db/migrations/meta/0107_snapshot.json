@@ -1,5 +1,5 @@
 {
-  "id": "8ed6eb40-636f-47c9-a561-667c9ce84132",
+  "id": "b1c9ba2e-f255-4656-88e1-907093dbc4ae",
   "prevId": "a961cbd6-67b0-4dab-9668-1c3ca19648d3",
   "version": "7",
   "dialect": "postgresql",
@@ -4201,6 +4201,33 @@
           "method": "btree",
           "with": {}
         },
+        "log_entries_venue_date_seq_idx": {
+          "name": "log_entries_venue_date_seq_idx",
+          "columns": [
+            {
+              "expression": "venue_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "service_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "log_entries_sent_order_id_idx": {
           "name": "log_entries_sent_order_id_idx",
           "columns": [
@@ -6667,12 +6694,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "pending_at": {
-          "name": "pending_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "storno_at": {
           "name": "storno_at",
           "type": "timestamp with time zone",
@@ -6913,34 +6934,6 @@
           ],
           "isUnique": false,
           "where": "\"restro\".\"payment_refunds\".\"storno_at\" is null and \"restro\".\"payment_refunds\".\"failed_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "payment_refunds_held_idx": {
-          "name": "payment_refunds_held_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "pending_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"restro\".\"payment_refunds\".\"pending_at\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

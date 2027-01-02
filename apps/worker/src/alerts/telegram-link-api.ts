@@ -5,6 +5,7 @@
 // `settings.alerts_set`, which changes nothing), and only then does the worker make a link (the
 // bot's username is only known here, and so is the signing key) or send the test message.
 // A link for a person also compares what both hold, as unlinking does (`refusalToLinkTelegram`).
+// The link names whoever makes it, and is asked again when it is used whether they still may.
 // Nothing here stores or logs a code or a message.
 
 import { randomUUID } from 'node:crypto'
@@ -13,12 +14,13 @@ import { homeLanguage, idSchema } from '@restro/core'
 import {
   alertLocale,
   applyService,
+  asRestroGiver,
   refusalToLinkTelegram,
   type ServiceContext,
   telegramLinkText,
 } from '@restro/core/service'
-import { type DbPool, venues, withTenant } from '@restro/db'
-import { eq } from 'drizzle-orm'
+import { type DbPool, staffMembers, venues, withTenant } from '@restro/db'
+import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { sessionIsLive } from '../session-check'
@@ -121,11 +123,15 @@ export function createTelegramApi(
         })
         if (refusal !== null) return { status: 'refused', code: refusal }
       }
+      const madeBy = await makerOf(request)
+      if (madeBy === null) return { status: 'refused', code: 'permission_denied' }
       const now = deps.now()
       const code = makeLinkCode(deps.secret, {
-        purpose: request.action === 'link_group' ? 'group' : 'person',
         venueId: request.venueId,
-        ...(request.staffMemberId === undefined ? {} : { staffMemberId: request.staffMemberId }),
+        madeBy,
+        ...(request.action === 'link_person' && request.staffMemberId !== undefined
+          ? { purpose: 'person', staffMemberId: request.staffMemberId }
+          : { purpose: 'group' }),
         now,
       })
       const param = request.action === 'link_group' ? 'startgroup' : 'start'
@@ -138,6 +144,18 @@ export function createTelegramApi(
       if (error instanceof TelegramError) return { status: 'refused', code: 'telegram_failed' }
       throw error
     }
+  }
+
+  /** Whoever asks, as a link names them; null for an account of nobody in the team. */
+  async function makerOf({ tenantId, actor }: TelegramRequest): Promise<string | null> {
+    if (actor.kind === 'operator') return asRestroGiver(actor.userId)
+    const [person] = await withTenant(deps.pool, tenantId, (tx) =>
+      tx
+        .select({ id: staffMembers.id })
+        .from(staffMembers)
+        .where(and(eq(staffMembers.userId, actor.userId), isNull(staffMembers.archivedAt))),
+    )
+    return person?.id ?? null
   }
 
   async function test(request: TelegramRequest): Promise<TelegramApiAnswer> {

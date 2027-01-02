@@ -971,11 +971,12 @@ export const SERVICE_COMMANDS = {
     handle: accountWatched,
   }),
   // #87: the Telegram poller heard the bot added to a group by the owner's link, removed from it,
-  // or a person pressing Start on theirs. The signed link is the authority, checked by the worker.
+  // or a person pressing Start on theirs. The signed link, checked by the worker, is the authority
+  // while whoever made it may still make one, which the command asks.
   'telegram.link': defineCommand({
     schema: TelegramLinkSchema,
     origins: ['worker'],
-    // The permission of whoever made the link: they were asked before it was signed.
+    // The permission of whoever made the link: asked before it was signed, and here again.
     proves: { key: 'venue.telegram', reason: 'telegram' },
     // Rewrites `venues.settings` read-modify-write: queue on the row instead of upgrading a shared lock.
     venueLock: 'update',

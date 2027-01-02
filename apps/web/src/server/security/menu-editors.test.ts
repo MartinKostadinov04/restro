@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { POST as upload } from '../../../app/api/assets/route'
 import { getPool } from '../db'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { asked, refusingFetch } from './attack-session'
 import { ATTACKS } from './attack-table'
 import {
@@ -21,6 +21,7 @@ import {
   removeOrgs,
   type SeededOrg,
   seedOrg,
+  useAttackEnvironment,
 } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
@@ -107,7 +108,7 @@ describe.skipIf(!hasDatabase)('who edits the menu (as restro_app; RR-70)', () =>
   }
 
   beforeAll(() => {
-    useTestServerEnvironment()
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()

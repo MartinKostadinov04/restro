@@ -12,9 +12,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { serverActions } from '../access-record/doors'
 import { getPool } from '../db'
 import { handleGuestAction, handleGuestState } from '../guest-api'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { asked, refusingFetch, seen } from './attack-session'
-import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
+import { removeOrgs, type SeededOrg, seedOrg, useAttackEnvironment } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
 vi.mock('next/cache', async () => (await import('./attack-session')).cacheModule)
@@ -59,9 +59,7 @@ describe.skipIf(!hasDatabase)('fuzz (as restro_app)', () => {
     seen.errors.filter((line) => /Failed query|violates|invalid input|out of range/.test(line))
 
   beforeAll(async () => {
-    useTestServerEnvironment()
-    process.env.WORKER_REVEAL_URL = 'http://localhost:9/attack-no-worker'
-    process.env.REVEAL_SERVICE_TOKEN = 'attack-test-token-attack-test-token-000'
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()

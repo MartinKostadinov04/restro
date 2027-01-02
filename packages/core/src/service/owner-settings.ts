@@ -3,8 +3,8 @@
 // each with a sign-in of the last 15 minutes. A change merges into `venues.settings.ordering` under
 // the venue's row lock (core/apply's `patchOrderingSettingsIn`) and is one `settings.changed`
 // `record` Log entry naming the keys that changed. The worker's Telegram poller writes the group
-// it was added to (or removed from) through the same function: a signed link the owner made, not a
-// person, is its authority (the system reason `telegram`).
+// it was added to (or removed from) through the same function: a signed link, while whoever made it
+// may still make one, is its authority (the system reason `telegram`).
 
 import { authMember, logEntries } from '@restro/db'
 import { and, eq, gte, inArray } from 'drizzle-orm'
@@ -26,7 +26,7 @@ import type { ServiceTx } from './definition'
 import { endedAccounts } from './grants'
 import { proofsOf } from './proofs'
 import { accepted, refused, type ServiceResult } from './results'
-import { telegramLinkPerson } from './staff'
+import { linkMakerKeys, lockStaffRows, mayStillLink, telegramLinkPerson } from './staff'
 
 /** A Telegram user id: digits. */
 export const TelegramUserIdSchema = z.string().regex(/^[0-9]{1,20}$/)
@@ -163,6 +163,8 @@ export const TelegramLinkSchema = z.strictObject({
     .regex(/^sm_[0-9A-Za-z]+$/)
     .optional(),
   telegramUserId: TelegramUserIdSchema.optional(),
+  /** Who made the link: a staff member's id, or `asRestroGiver` of an account of Restro's team. */
+  madeBy: z.string().min(1).max(160).optional(),
   /** When the signed link was made: one older than the current link is spent (RR-9). */
   linkIssuedAt: z.iso.datetime({ offset: true }).optional(),
 })
@@ -170,19 +172,25 @@ export const TelegramLinkSchema = z.strictObject({
 /**
  * `telegram.link` (the worker's poller, origin `worker`): the bot was added to a group by the
  * owner's link (`group`), removed from it (`group_left`), or a person pressed Start on the link
- * the owner made for them (`person`).
+ * somebody made for them (`person`). A link works only while its maker may still make one: after that
+ * it is spent, like one made before the current link.
  */
 export async function telegramLink(
   stx: ServiceTx,
   command: z.infer<typeof TelegramLinkSchema>,
 ): Promise<ServiceResult> {
   if (command.what === 'person') {
-    if (command.staffMemberId === undefined || command.telegramUserId === undefined) {
+    if (
+      command.staffMemberId === undefined ||
+      command.telegramUserId === undefined ||
+      command.madeBy === undefined
+    ) {
       return refused(null, 'invalid_command')
     }
     return telegramLinkPerson(stx, {
       staffMemberId: command.staffMemberId,
       telegramUserId: command.telegramUserId,
+      madeBy: command.madeBy,
       ...(command.linkIssuedAt === undefined
         ? {}
         : { linkIssuedAt: new Date(command.linkIssuedAt) }),
@@ -190,6 +198,9 @@ export async function telegramLink(
   }
   if (command.chatId === undefined) return refused(null, 'invalid_command')
   if (command.what === 'group') {
+    if (command.madeBy === undefined) return refused(null, 'invalid_command')
+    await lockStaffRows(stx, linkMakerKeys(command.madeBy))
+    if (!(await mayStillLink(stx, command.madeBy))) return refused(null, 'link_spent')
     if (
       command.linkIssuedAt !== undefined &&
       (await patchTelegram(stx, {})).after.telegramChatId !== command.chatId &&

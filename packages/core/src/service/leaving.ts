@@ -9,7 +9,9 @@
 // already out, and the next request of theirs, or the same removal asked again, finishes it.
 import {
   authMember,
+  authPasskey,
   authSession,
+  authUser,
   pushSubscriptions,
   roleAssignments,
   roles,
@@ -22,10 +24,12 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle
 
 import type { VenueKey } from '../access'
 import { newId } from '../ids'
+import { isPhoneAccountEmail } from '../phone-account'
 import type { Standing } from './access'
 import type { ActorFacts } from './access/facts'
 import type { ServiceTx } from './definition'
 import { endedAccounts } from './grants'
+import { ROLE_COLUMNS } from './roles-held'
 
 /** The account a staff member signs in with, and what it is in the organisation. */
 export interface StaffAccount {
@@ -58,6 +62,21 @@ export async function accountOfStaff(
 export async function membershipIsEnded(stx: ServiceTx, account: StaffAccount): Promise<boolean> {
   if (!account.member) return true
   return (await endedAccounts(stx.tx, stx.tenantId, [account.userId])).has(account.userId)
+}
+
+/**
+ * Whether somebody can sign in to the organisation at all: an account whose membership has not ended
+ * and, for the account made for their phones, a phone that still signs them in.
+ */
+export async function canSignIn(stx: ServiceTx, staffMemberId: string): Promise<boolean> {
+  const account = await accountOfStaff(stx, staffMemberId)
+  if (account === null || (await membershipIsEnded(stx, account))) return false
+  const rows = await stx.tx
+    .select({ email: authUser.email, passkeyId: authPasskey.id })
+    .from(authUser)
+    .leftJoin(authPasskey, and(eq(authPasskey.userId, authUser.id), isNull(authPasskey.revokedAt)))
+    .where(eq(authUser.id, account.userId))
+  return rows.some(({ email, passkeyId }) => passkeyId !== null || !isPhoneAccountEmail(email))
 }
 
 /**
@@ -161,7 +180,7 @@ export async function peopleWithoutRole(
       endedAt: roleAssignments.endedAt,
       venueArchivedAt: venues.archivedAt,
       kind: roles.kind,
-      permissions: roles.permissions,
+      permissions: ROLE_COLUMNS.permissions,
     })
     .from(staffMembers)
     .leftJoin(roleAssignments, eq(roleAssignments.staffMemberId, staffMembers.id))

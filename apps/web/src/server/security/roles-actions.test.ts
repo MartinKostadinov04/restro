@@ -25,7 +25,7 @@ import { tableBillAction } from '@/server/tonight/actions'
 import { sentOrderDetailAction, sentOrdersAction } from '@/server/tonight/night-actions'
 
 import { getPool } from '../db'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { opensVenueScreen } from '../venue-screen-rules'
 import { venueViewerFor } from '../venue-viewer'
 import { getVenue } from '../venues'
@@ -40,6 +40,7 @@ import {
   type SeededOrg,
   type SeededVenue,
   seedOrg,
+  useAttackEnvironment,
 } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
@@ -214,9 +215,7 @@ describe.skipIf(!hasDatabase)('roles (as restro_app)', () => {
   }
 
   beforeAll(async () => {
-    useTestServerEnvironment()
-    process.env.WORKER_REVEAL_URL = 'http://localhost:9/attack-no-worker'
-    process.env.REVEAL_SERVICE_TOKEN = 'attack-test-token-attack-test-token-000'
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()

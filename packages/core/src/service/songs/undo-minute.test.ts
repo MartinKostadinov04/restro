@@ -184,11 +184,21 @@ describe.skipIf(!hasDatabase)('the minute after a play-mark (D209, as the restro
     // tests below hold one of them up before it reaches the night's lock.
     const sessionId = `sess-${randomUUID()}`
     deviceId = await world.addSharedDevice(sessionId)
+    const djId = await world.addStaff(['songs.queue'])
+    await world.owner.query(
+      `update restro.staff_members set pin_hmac = $2, pin_sealed = 'sealed',
+              pin_set_at = now() - interval '1 hour' where id = $1`,
+      [djId, 'd'.repeat(64)],
+    )
+    await world.owner.query(
+      'update restro.shared_devices set person_staff_member_id = $2, person_at = now() where id = $1',
+      [deviceId, djId],
+    )
     dj = {
       tenantId: world.tenantId,
       venueId: world.venueId,
       origin: 'staff',
-      actor: { kind: 'staff', staffMemberId: await world.addStaff(['songs.queue']), sessionId },
+      actor: { kind: 'staff', staffMemberId: djId, sessionId },
       jobId: `staff-${randomUUID()}`,
       via: 'tonight',
     }

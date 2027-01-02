@@ -28,7 +28,7 @@ import {
   type VenueKey,
   type Where,
 } from '../access'
-import type { Actor } from '../change-set'
+import { type Actor, ActorSchema } from '../change-set'
 import { ApplyError } from './apply'
 import { PICTURE_KEYS } from './needs'
 
@@ -44,6 +44,13 @@ export async function requireAt<K extends VenueKey | RestroKey>(
   const can = await authority.can(tx, key, { venueId } as Where<K>)
   if (can === null) throw notAllowed(`it needs ${key}`)
   return can
+}
+
+/** Who a decision under this authority is recorded as; refused for one that records nobody. */
+export function recordedAs({ author }: Authority): Actor {
+  const actor = ActorSchema.safeParse(author)
+  if (!actor.success) throw notAllowed('it records nobody')
+  return actor.data
 }
 
 /**

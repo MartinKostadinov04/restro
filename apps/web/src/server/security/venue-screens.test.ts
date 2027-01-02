@@ -12,13 +12,13 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { getPool } from '../db'
-import { hasDatabase, openOwnerPool, useTestServerEnvironment } from '../test-database'
+import { hasDatabase, openOwnerPool } from '../test-database'
 import { nothingToOpenGuard, venuePageGuard } from '../venue-page-guard'
 import { opensOrganizationSettings } from '../venue-screen-rules'
 import { mayOpenVenueScreen, organizationViewerFor } from '../venue-viewer'
 import { asked, refusingFetch } from './attack-session'
 import { ATTACKS } from './attack-table'
-import { removeOrgs, type SeededOrg, seedOrg } from './tests/attack-world'
+import { removeOrgs, type SeededOrg, seedOrg, useAttackEnvironment } from './tests/attack-world'
 
 vi.mock('@/server/session', async () => (await import('./attack-session')).sessionModule)
 vi.mock('next/navigation', () => ({
@@ -114,7 +114,7 @@ describe.skipIf(!hasDatabase)('who opens what at a venue (as restro_app; D157)',
     )
 
   beforeAll(() => {
-    useTestServerEnvironment()
+    useAttackEnvironment()
     vi.stubGlobal('fetch', refusingFetch)
     owner = openOwnerPool()
     app = getPool()

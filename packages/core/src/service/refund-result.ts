@@ -49,7 +49,7 @@ export const refundAnswerColumns = {
 
 /**
  * True while the provider holds the refund: asked for, and neither made nor failed by the last
- * reading (#1398). `confirmed_at` beside it is not read: the app before migration 0107 writes one for
+ * reading (#1398). `confirmed_at` beside it is not read: the app before migration 0108 writes one for
  * a refund that is held.
  */
 export function refundHeld(row: Pick<RefundResultRow, 'pendingAt' | 'failedAt'>): boolean {

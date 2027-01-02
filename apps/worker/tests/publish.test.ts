@@ -537,7 +537,6 @@ describe.skipIf(!hasDatabase)('the publish jobs and photo variants', () => {
       await rollbackTo(world.pool, seedAuthority(world.tenantId), {
         ...scope(),
         snapshotId: v1?.id as SnapshotId,
-        actor: 'user:us_test',
       })
       // The database moved; the file has not yet.
       expect(await readJson(currentPath(scope().menuId, scope().venueId))).toMatchObject({

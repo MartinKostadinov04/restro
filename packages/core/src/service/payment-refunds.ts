@@ -414,7 +414,7 @@ export async function reconcileRefunds(
 
 /**
  * The provider holds a refund on record (#1398): it is not made, whatever was written before. The app
- * before migration 0107 confirmed such a refund at its first reading, and an older reading can be
+ * before migration 0108 confirmed such a refund at its first reading, and an older reading can be
  * written after a newer one: the next reading, at most an hour later, puts both right. A refund made
  * outside Restro gets its Log line; Restro's own has "refund being sent" already.
  */
@@ -436,7 +436,7 @@ async function holdRefund(stx: ServiceTx, locked: RefundLocked, row: RefundRow):
  * that was made at its first reading, its storno is asked for in the service day it was first seen
  * on, and the venue's group is told. The owners were told that it was started, where that push went
  * out; then they get no second one. Where the refund was told as made before (by the app before
- * migration 0107, or by a newer reading written first), nobody is told again.
+ * migration 0108, or by a newer reading written first), nobody is told again.
  */
 async function releaseOutside(
   stx: ServiceTx,
