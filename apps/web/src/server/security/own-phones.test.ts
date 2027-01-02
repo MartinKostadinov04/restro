@@ -371,7 +371,7 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       expect(await browser.opens(a)).toBe(a.venues[0].id)
       expect(await browser.access()).toMatchObject({
         user: { id: phoneRow?.user_id, name: 'Мария' },
-        organization: { id: a.tenantId, role: 'member' },
+        organization: { id: a.tenantId },
       })
       expect(await sessionsOf(phoneRow?.user_id ?? '')).toMatchObject([{ made_by: 'passkey' }])
       // The code is spent, and says so.

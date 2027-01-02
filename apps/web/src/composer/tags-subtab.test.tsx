@@ -30,6 +30,11 @@ vi.mock('@/server/composer/access', () => ({
   menuToShow: async () => ({}),
   menuKeysToShow: async () => listed.held,
 }))
+// The guest filter's switch is drawn for `venue.features`.
+vi.mock('@/server/settings/rights', () => ({
+  venueKeysShown: async (_venueId: string, keys: readonly string[]) =>
+    keys.filter((key) => (listed.held as readonly string[]).includes(key)),
+}))
 vi.mock('@/server/db', () => ({ getPool: () => ({}) }))
 vi.mock('@/server/till-label', () => ({
   loadTillLabels: async () => [],

@@ -64,7 +64,7 @@ describe.skipIf(!hasDatabase)('the pre-opening alert (as the restro_app role)', 
     expect(await openAlerts()).toEqual([
       {
         audience: 'venue',
-        permission: 'alerts.answer',
+        permission: 'calls.see',
         service_date: '2026-10-23',
         subject_id: world.venueId,
         details: { cause: 'credentials', opensAt: '2026-10-23T19:00:00.000Z' },

@@ -288,10 +288,15 @@ describe('My styles', () => {
   it.each([
     ['styles.save', true, false],
     ['styles.delete', false, true],
-  ] as const)('shows only what %s presses, and no read-only line', (key, save, menu) => {
-    setup(MINE, { canEdit: false }, [key])
-    expect(screen.queryByTestId('design-save-style') !== null).toBe(save)
-    expect(screen.queryByTestId('design-my-style-menu') !== null).toBe(menu)
-    expect(screen.queryByTestId('design-read-only')).toBeNull()
-  })
+  ] as const)(
+    'shows only what %s presses, and says the Style is what can be changed',
+    (key, save, menu) => {
+      setup(MINE, { canEdit: false }, [key])
+      expect(screen.queryByTestId('design-save-style') !== null).toBe(save)
+      expect(screen.queryByTestId('design-my-style-menu') !== null).toBe(menu)
+      expect(screen.getByTestId('design-read-only').textContent).toBe(
+        "You can change the Style here. Your role doesn't include the other design settings.",
+      )
+    },
+  )
 })

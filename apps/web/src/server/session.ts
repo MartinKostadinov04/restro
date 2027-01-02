@@ -27,12 +27,6 @@ export interface Organization {
   readonly id: string
   readonly name: string
   readonly slug: string
-  /**
-   * The person's role in it, `owner`, `admin` or `member`, from the role they hold for the whole
-   * organisation (D212). Restro's team holds everything, in every organisation (D211): `owner`.
-   * Read only for the organisation they work in; the others of the list say `member`.
-   */
-  readonly role: string
 }
 
 /** A signed-in person and the organisation they are working in. */
@@ -108,7 +102,7 @@ export const getAccess = cache(async (): Promise<SignedIn | null> => {
   }
   if (team === 'live') {
     const entered = activeId === null ? null : await organizationById(activeId)
-    const organization = entered === null ? null : { ...entered, role: 'owner' }
+    const organization = entered
     const organizations = organization === null ? [] : [organization]
     if (organization === null) return { ...signedIn, organizations, organization, restroTeam: true }
     const facts = await factsOfSignIn({
@@ -143,11 +137,7 @@ export const getAccess = cache(async (): Promise<SignedIn | null> => {
     const current: Organization | null = facts === null ? null : place.current
     organization = current
     organizations = memberships.flatMap((row) =>
-      row.id === current?.id
-        ? [current]
-        : row.role === LEFT_ROLE || place.ended.includes(row)
-          ? []
-          : [{ ...row, role: 'member' }],
+      row.id !== current?.id && (row.role === LEFT_ROLE || place.ended.includes(row)) ? [] : [row],
     )
   }
   if (device) {
@@ -164,9 +154,8 @@ export const getAccess = cache(async (): Promise<SignedIn | null> => {
       await signOutDeviceAccount(session.user.id)
       return null
     }
-    // A paired tablet's account is no person: it has no role in the organisation, only the tablet's.
+    // A paired tablet's account is no person: it is in one organisation, with the tablet's role there.
     if (organization !== null) {
-      organization = { ...organization, role: 'member' }
       organizations = [organization]
       facts = await factsOfSignIn({
         tenantId: organization.id,
