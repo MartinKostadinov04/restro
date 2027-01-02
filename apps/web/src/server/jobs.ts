@@ -18,6 +18,7 @@ import {
   type PaymentJob,
   type ProducedJobName,
   prepareJob,
+  TEAM_PASSKEY_QUEUE,
 } from '@restro/core'
 import { type Db, PgBoss } from 'pg-boss'
 
@@ -27,8 +28,9 @@ import { logError } from './log'
 /** The schema the worker's pg-boss keeps its tables in (apps/worker/src/connection.ts). */
 const QUEUE_SCHEMA = 'pgboss'
 
-/** The one method of pg-boss the producer uses; tests pass a fake. */
+/** The methods of pg-boss the producer uses; tests pass a fake. */
 export interface JobSender {
+  createQueue(name: string, options: typeof TEAM_PASSKEY_QUEUE): Promise<void>
   send(
     name: string,
     data: object,
@@ -124,6 +126,10 @@ async function sendJob<N extends ProducedJobName>(
 ): Promise<string | null> {
   const prepared = prepareJob(name, data)
   const target: JobSender = sender ?? (await startedBoss())
+  // A send into a queue that doesn't exist yet throws, and the caller's change with it. Removing a
+  // passkey must not wait for an updated worker to make this one (#1541); making one that is there
+  // already does nothing.
+  if (name === JOB_NAMES.teamPasskey) await target.createQueue(name, TEAM_PASSKEY_QUEUE)
   return target.send(name, prepared.data, {
     singletonKey: prepared.singletonKey,
     // An automatic publish waits out its merge window (core/jobs.ts); every other job starts at once.

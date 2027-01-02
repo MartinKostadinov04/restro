@@ -510,6 +510,21 @@ export const TeamPasskeyJobSchema = z.strictObject({
 })
 export type TeamPasskeyJob = z.output<typeof TeamPasskeyJobSchema>
 
+/**
+ * The retries of the `team-passkey` queue: after 1, 2, 4… minutes and then hourly, for weeks, so a
+ * chat that is down for a night or a weekend loses nothing. Here because two sides create the queue
+ * (the worker, and the web app before it sends) and a job keeps what its queue said when it was sent.
+ */
+export const TEAM_PASSKEY_QUEUE = {
+  retryLimit: 1000,
+  retryDelay: 60,
+  retryBackoff: true,
+  retryDelayMax: 60 * 60,
+  expireInSeconds: 2 * 60,
+  retentionSeconds: 60 * 24 * 60 * 60,
+  deleteAfterSeconds: 7 * 24 * 60 * 60,
+} as const
+
 /** The payload schema of each job that carries one. */
 export const JOB_PAYLOADS = {
   [JOB_NAMES.barsyConnect]: BarsyConnectJobSchema,

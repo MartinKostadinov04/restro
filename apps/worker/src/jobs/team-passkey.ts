@@ -5,36 +5,37 @@
 //
 // The message carries the person's name, the kind of device as the passkey list names it and the
 // time: never an address, a key or the passkey's id. Nothing of it is logged here.
-import { JOB_NAMES, type TeamPasskeyJob, TeamPasskeyJobSchema } from '@restro/core'
+import {
+  JOB_NAMES,
+  TEAM_PASSKEY_QUEUE,
+  type TeamPasskeyJob,
+  TeamPasskeyJobSchema,
+} from '@restro/core'
 import { authUser, withSystem } from '@restro/db'
 import { eq } from 'drizzle-orm'
 
 import { defineJob, defineQueue, type JobDefinition } from './types'
 
-const DAY = 24 * 60 * 60
-
 export const teamPasskeyQueue = defineQueue({
   name: JOB_NAMES.teamPasskey,
   options: {
-    queue: {
-      // Tried again after 1, 2, 4… minutes and then hourly, for weeks: a chat that is down for a
-      // night or a weekend loses nothing. A job nobody could send ends in `team-passkey.dead`.
-      retryLimit: 1000,
-      retryDelay: 60,
-      retryBackoff: true,
-      retryDelayMax: 60 * 60,
-      expireInSeconds: 2 * 60,
-      retentionSeconds: 60 * DAY,
-      deleteAfterSeconds: 7 * DAY,
-    },
+    // A job nobody could send ends in `team-passkey.dead`.
+    queue: { ...TEAM_PASSKEY_QUEUE },
     work: { pollingIntervalSeconds: 5 },
   },
 })
 
+/** The time as a person reads it, in Sofia: "2 January 2027, 15:04". */
+function readable(at: string): string {
+  const inSofia = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Sofia', ...options }).format(new Date(at))
+  return `${inSofia({ dateStyle: 'long' })}, ${inSofia({ timeStyle: 'short' })}`
+}
+
 /** The message, in English as the team's other messages that belong to no venue are. */
 export function teamPasskeyMessage(name: string, { step, device, at }: TeamPasskeyJob): string {
   // As the passkey list says a kind of device it has no name for.
-  const what = `${device ?? 'Another device'}, ${at}`
+  const what = `${device ?? 'Another device'}, ${readable(at)}`
   return step === 'added'
     ? `${name} added a passkey to a Restro team account: ${what}. If that wasn’t them, remove it and end their sign-ins.`
     : `${name} removed a passkey from a Restro team account: ${what}.`
