@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import ts from 'typescript'
 
 /** What opens a writable transaction: everything the write side of the db package exports as a value. */
-const OPENS_WRITE = 'withTenantWrite'
+const OPENS_WRITE: readonly string[] = ['withTenantWrite', 'withTenantsWrite']
 /** Drizzle's writing calls, each with the call that follows it when it isn't a Map's or a hash's. */
 const WRITE_CALLS = new Map([
   ['insert', 'values'],
@@ -25,7 +25,7 @@ const WRITE_CALLS = new Map([
 /** An `update` may give its table another name, with or without `as`. */
 const WRITE_SQL =
   /\b(insert\s+into|update\s+(only\s+)?\S+(\s+(as\s+)?\S+)?\s+set|delete\s+from|merge\s+into|truncate)\b/i
-/** The writable transaction `withTenantWrite` hands to its work. */
+/** The writable transaction those hand to their work. */
 const WRITE_TX = 'WriteTx'
 /** The types of a proof only `access` can make, and the one file that declares them. */
 const PROOFS = new Set(['Authority', 'Can'])
@@ -86,7 +86,7 @@ function namesIn(node: ts.Node): Set<string> {
 
 /** Whether a declaration writes by itself, apart from what it calls. */
 function writesItself(node: ts.Node, tables: ReadonlyMap<string, string>): boolean {
-  if (ts.isIdentifier(node) && node.text === OPENS_WRITE) return true
+  if (ts.isIdentifier(node) && OPENS_WRITE.includes(node.text)) return true
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const follows = WRITE_CALLS.get(node.expression.name.text)
     const [table] = node.arguments
@@ -189,8 +189,9 @@ export function writersOf(src: string, door: string, read: ReadText = fromDisk):
           if (!statement.moduleSpecifier.text.startsWith('@restro/db')) continue
           if (ts.isNamespaceImport(named)) throw new Error(`${file} imports the db package whole`)
           for (const { name, propertyName } of named.elements) {
-            if (propertyName?.getText() === OPENS_WRITE)
-              throw new Error(`${file} gives ${OPENS_WRITE} another name`)
+            const renamed = propertyName?.getText()
+            if (renamed !== undefined && OPENS_WRITE.includes(renamed))
+              throw new Error(`${file} gives ${renamed} another name`)
             db.set(name.text, (propertyName ?? name).text)
           }
           continue
@@ -211,10 +212,12 @@ export function writersOf(src: string, door: string, read: ReadText = fromDisk):
             clause === undefined ||
             !ts.isNamedExports(clause) ||
             clause.elements.some(({ name, propertyName }) =>
-              [OPENS_WRITE, WRITE_TX].includes((propertyName ?? name).text),
+              [...OPENS_WRITE, WRITE_TX].includes((propertyName ?? name).text),
             )
           if (passes && statement.moduleSpecifier?.getText().includes('@restro/db')) {
-            throw new Error(`${file} passes on ${OPENS_WRITE}, ${WRITE_TX} or the db package whole`)
+            throw new Error(
+              `${file} passes on ${[...OPENS_WRITE, WRITE_TX].join(', ')} or the db package whole`,
+            )
           }
           continue
         }

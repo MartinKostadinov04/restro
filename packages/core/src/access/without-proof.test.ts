@@ -10,6 +10,7 @@
 //
 // This sees that a proof is asked for. That the writer checks it, for the row it loaded, is for the
 // tests that call each writer.
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
@@ -17,6 +18,12 @@ import { describe, expect, it } from 'vitest'
 import { type Writer, writersOf } from '../testing/writers'
 
 const SRC = fileURLToPath(new URL('../', import.meta.url)).replaceAll('\\', '/')
+/** What the write side of the db package exports as a value: each opens a writable transaction. */
+const OPENS = [
+  ...readFileSync(`${SRC}../../db/src/write/index.ts`, 'utf8').matchAll(
+    /^export (?:async )?(?:function|const|class) (\w+)/gm,
+  ),
+].map(([, name]) => name)
 const at = ({ name, file }: Pick<Writer, 'name' | 'file'>) => `${name}, in ${file.replace(SRC, '')}`
 
 /** What takes its caller's writable transaction and writes nothing with it, and why it takes one. */
@@ -77,6 +84,10 @@ describe('what counts as a writer, and as a proof', () => {
     ['delete', 'export function save(tx) { return tx.delete(venues) }'],
     ['a table it is handed', 'export const save = (tx, table) => tx.delete(table).where(all)'],
     ['its own transaction', 'export const save = (pool, id) => withTenantWrite(pool, id, work)'],
+    [
+      'one transaction over several organisations',
+      'export const save = (pool, ids) => withTenantsWrite(pool, ids, work)',
+    ],
     ['SQL', 'export const save = (tx) => tx.execute(sql`update restro.venues set name = null`)'],
     ['SQL that names its table again', `export const save = (tx) => tx.execute(sql\`${ALIAS}\`)`],
     [
@@ -147,13 +158,13 @@ describe('what counts as a writer, and as a proof', () => {
     expect(() => save("export * as b from './b'", { 'b.ts': '' })).toThrow('exports a whole file')
     expect(() => save("import * as db from '@restro/db'")).toThrow('imports the db package whole')
     expect(() => save("import { b } from './b'")).toThrow('not found')
-    expect(() => save("import { withTenantWrite as open } from '@restro/db/write'")).toThrow(
-      'another name',
-    )
     expect(() => save("export * from '@restro/db/write'")).toThrow('passes on')
-    expect(() => save("export { withTenantWrite as open } from '@restro/db/write'")).toThrow(
-      'passes on',
-    )
+    expect(OPENS).toEqual(expect.arrayContaining(['withTenantWrite', 'withTenantsWrite']))
+    for (const opens of OPENS) {
+      const renamed = `{ ${opens} as open } from '@restro/db/write'`
+      expect(() => save(`import ${renamed}`), opens).toThrow('another name')
+      expect(() => save(`export ${renamed}`), opens).toThrow('passes on')
+    }
     expect(() => save("import { save } from '@restro/core/apply'")).toThrow('by its package')
     expect(() => save('if (ready) start()')).toThrow('a statement this does not know')
   })

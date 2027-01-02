@@ -879,6 +879,13 @@ describe.skipIf(!hasDatabase)('refunds and disputes (as the restro_app role)', (
       expect(await failedRows(user(managerId), target.id)).toHaveLength(0)
     })
 
+    it('stays seen while the Log goes on about the same payment', async () => {
+      const { target, refundId } = await failedAfterStorno()
+      await run(seen(refundId), context(user(managerId)))
+      await run(observe(target, { refunds: [failedAtProvider(500), made(300)] }), worker())
+      expect(await failedRows(user(managerId), target.id)).toHaveLength(0)
+    })
+
     it('refuses a waiter, a refund that is not failed or failed before its storno, and one this venue does not have', async () => {
       const { target, refundId } = await failedAfterStorno()
       expect(await run(seen(refundId), context(user(staffUserId)))).toMatchObject({

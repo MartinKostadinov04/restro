@@ -350,7 +350,7 @@ describe.skipIf(!hasPurge)('the purge (as the restro_purge role)', () => {
       subject_id: string
       counts: Record<string, number>
     }>(
-      "select kind, subject_id, counts from restro.purge_log where tenant_id = $1 and kind = 'venue'",
+      "select kind, subject_id, counts from restro.purge_log where tenant_id = $1 and kind = 'venue' order by seq",
       [world.tenantId],
     )
     expect(log).toMatchObject({ kind: 'venue', subject_id: world.venueId })
