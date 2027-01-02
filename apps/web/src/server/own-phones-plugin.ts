@@ -38,7 +38,6 @@ import {
   applyOrganization,
   applyService,
   deviceCodeSelector,
-  isDeviceAccountEmail,
   isFreshSignIn,
   isPhoneAccountEmail,
   normalizeDeviceCode,
@@ -59,7 +58,6 @@ import {
   createAuthEndpoint,
   createAuthMiddleware,
   formCsrfMiddleware,
-  getSessionFromCtx,
 } from 'better-auth/api'
 import { setSessionCookie } from 'better-auth/cookies'
 import { and, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm'
@@ -71,7 +69,8 @@ import { clientAddressFrom, type PasskeySite, passkeySite } from './env'
 import { clientNetwork } from './guard/bad-codes'
 import { authModelId } from './ids'
 import { logError, logWarn } from './log'
-import { type AlertsOwner, alertsAreTheirs, endAlertsHere } from './staff/alerts-here'
+import { actorOfSignIn } from './staff/acting'
+import { Alerts, alertsAreTheirs, endAlertsElsewhere, endAlertsHere } from './staff/alerts-here'
 import type { CodePlace } from './staff/code-pointers'
 import { accountOf } from './staff/leaving'
 import {
@@ -84,7 +83,8 @@ import {
   phoneBadCodes,
   phoneCodes,
 } from './staff/own-phones'
-import { everSharedDevice, organizationById } from './staff/team'
+import { type Ctx, type SignedInHere, signedInHere } from './staff/signed-in-here'
+import { organizationById } from './staff/team'
 
 /** Why a phone was not set up or signed in. */
 export type PhoneError =
@@ -123,9 +123,6 @@ const PATHS = {
   remove: '/passkey/remove',
   alerts: '/alerts/mine',
 } as const
-
-/** Where this browser's alerts are sent, if somebody switched them on here. */
-const Alerts = z.string().min(1).max(2048)
 
 /** What a question was asked for. Kept on its row, never sent to the browser. */
 const Question = z.discriminatedUnion('for', [
@@ -194,46 +191,11 @@ const jsonOnly = {
   use: [formCsrfMiddleware],
 }
 
-type Ctx = Parameters<typeof getSessionFromCtx>[0]
-
 /** Refuses a request that isn't the page's own script's. */
 function ownScriptOnly(ctx: Ctx): void {
   const headers = ctx.headers ?? new Headers()
   if (crossSitePairing(headers, (origin) => ctx.context.isTrustedOrigin(origin))) {
     throw new APIError('FORBIDDEN', { message: 'cross_site' })
-  }
-}
-
-interface SignedInHere extends AlertsOwner {
-  readonly email: string
-  readonly name: string
-  readonly signedInAt: Date
-  readonly sessionId: string
-  readonly token: string
-  readonly tablet: boolean
-}
-
-/** Who is signed in on this browser, if their sign-in still counts, and whether it is a tablet. */
-async function signedInHere(ctx: Ctx): Promise<SignedInHere | null> {
-  const found = await getSessionFromCtx(ctx)
-  if (!found) return null
-  const { user, session } = found
-  const account = await accountOf(user.id, session.id)
-  if (!keyHolds(account)) return null
-  // The one it works in too: Restro's team is in an organisation it is no member of.
-  const { activeOrganizationId: active } = session as { activeOrganizationId?: string | null }
-  const organizations = new Set(account.memberships.map(({ id }) => id))
-  if (active) organizations.add(active)
-  return {
-    userId: user.id,
-    email: user.email,
-    name: user.name,
-    signedInAt: new Date(session.createdAt),
-    sessionId: session.id,
-    token: session.token,
-    organizations: [...organizations],
-    tablet:
-      isDeviceAccountEmail(user.email) || (await everSharedDevice([...organizations], session.id)),
   }
 }
 
@@ -486,7 +448,8 @@ async function endMyPasskey(here: SignedInHere, id: string): Promise<PhoneError 
     {
       tenantId,
       origin: 'staff',
-      actor: { kind: 'user', userId: here.userId, sessionId: here.sessionId },
+      // An account made for a phone is never Restro's team.
+      actor: actorOfSignIn(here, false),
       signedInAt: here.signedInAt,
       jobId: newId('jb'),
     },
@@ -568,7 +531,7 @@ export function ownPhones() {
           ownScriptOnly(ctx)
           const no = (error: PhoneError) => ctx.json({ ok: false as const, error })
           let saved: { readonly passkeyId: string; readonly userId: string }
-          let before: Awaited<ReturnType<typeof signedInHere>>
+          let before: SignedInHere | null
           try {
             const site = passkeySite()
             before = await signedInHere(ctx)
@@ -775,9 +738,13 @@ export function ownPhones() {
             if (trouble !== null) return no(trouble)
             // Whether this browser's own sign-in went with it, before the rows are tidied away.
             const signedOut = !keyHolds(await accountOf(here.userId, here.sessionId))
-            await dropEndedSignIns()
+            const ended = await dropEndedSignIns()
             const { alerts } = ctx.body
-            if (signedOut && alerts !== undefined) await endAlertsHere(here, alerts)
+            const elsewhere = ended.some(
+              ({ id, passkeyId }) => passkeyId === ctx.body.id && id !== here.sessionId,
+            )
+            if (elsewhere) await endAlertsElsewhere(here, signedOut ? null : (alerts ?? null))
+            else if (signedOut && alerts !== undefined) await endAlertsHere(here, alerts)
             return ctx.json({ ok: true as const, signedOut })
           } catch (error) {
             logError('passkey_remove_failed', error)

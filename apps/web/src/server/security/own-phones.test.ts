@@ -815,34 +815,28 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
     })
   })
 
-  describe('alerts on the phone', () => {
-    /** Switches somebody's alerts on in a browser, as Tonight does; its push address. */
-    async function alertsOn(userId: string, org: SeededOrg = a): Promise<string> {
-      const alerts = `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`
-      secrets.push(alerts, endpointHashOf(alerts))
-      await owner.query(
-        `insert into restro.push_subscriptions
-           (tenant_id, user_id, endpoint_hash, endpoint, p256dh, auth, source, actor, job_id)
-         values ($1, $2, $3, $4, $5, $6, 'restro', 'system', 'test-seed')`,
-        [
-          org.tenantId,
-          userId,
-          endpointHashOf(alerts),
-          alerts,
-          `B${'p'.repeat(86)}`,
-          'a'.repeat(22),
-        ],
+  /** Switches somebody's alerts on in a browser, as Tonight does; its push address. */
+  async function alertsOn(userId: string, org: SeededOrg = a): Promise<string> {
+    const alerts = `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`
+    secrets.push(alerts, endpointHashOf(alerts))
+    await owner.query(
+      `insert into restro.push_subscriptions
+         (tenant_id, user_id, endpoint_hash, endpoint, p256dh, auth, source, actor, job_id)
+       values ($1, $2, $3, $4, $5, $6, 'restro', 'system', 'test-seed')`,
+      [org.tenantId, userId, endpointHashOf(alerts), alerts, `B${'p'.repeat(86)}`, 'a'.repeat(22)],
+    )
+    return alerts
+  }
+  const sentTo = async (alerts: string) =>
+    (
+      await owner.query<{ user_id: string }>(
+        `select user_id from restro.push_subscriptions
+          where endpoint_hash = $1 and revoked_at is null`,
+        [endpointHashOf(alerts)],
       )
-      return alerts
-    }
-    const sentTo = async (alerts: string) =>
-      (
-        await owner.query<{ user_id: string }>(
-          `select user_id from restro.push_subscriptions
-            where endpoint_hash = $1 and revoked_at is null`,
-          [endpointHashOf(alerts)],
-        )
-      ).rows.map(({ user_id }) => user_id)
+    ).rows.map(({ user_id }) => user_id)
+
+  describe('alerts on the phone', () => {
     const mine = async (browser: Browser, alerts: string) =>
       (await browser.ask('/alerts/mine', { alerts })).mine
 
@@ -1096,6 +1090,51 @@ describe.skipIf(!hasDatabase)('a person’s own phone at the door (as restro_app
       })
       expect(await elsewhere.opens(a)).toBe('/login')
       expect(await browser.opens(a)).toBe(a.venues[0].id)
+    })
+
+    it('a removed one ends the alerts where its sign-ins ended, and not on this browser', async () => {
+      const { userId, browser } = await somebody()
+      const [phone, unused] = [new SoftwarePhone(), new SoftwarePhone()]
+      await add(browser, unused)
+      await add(browser, phone)
+      await signIn(new Browser(), phone)
+      const here = await alertsOn(userId)
+      const there = await alertsOn(userId)
+      const other = await alertsOn(giverOf(a).userId)
+      // The newest is first in the list.
+      const [used, spare] = await list(browser)
+      expect(await browser.ask('/passkey/remove', { id: spare?.id, alerts: here })).toEqual({
+        ok: true,
+        signedOut: false,
+      })
+      expect(await sentTo(there), 'nobody was signed in with it').toEqual([userId])
+      expect(await browser.ask('/passkey/remove', { id: used?.id, alerts: here })).toEqual({
+        ok: true,
+        signedOut: false,
+      })
+      expect(await sentTo(there)).toEqual([])
+      expect(await sentTo(here)).toEqual([userId])
+      expect(await sentTo(other)).toHaveLength(1)
+    })
+
+    it('removing the one this browser is signed in with ends its alerts, and another’s only if it was used there', async () => {
+      const { userId, browser } = await somebody()
+      const phone = new SoftwarePhone()
+      for (const usedElsewhere of [false, true]) {
+        await add(browser, phone)
+        const mine = new Browser()
+        await signIn(mine, phone)
+        if (usedElsewhere) await signIn(new Browser(), phone)
+        const here = await alertsOn(userId)
+        const there = await alertsOn(userId)
+        const [only] = await list(mine)
+        expect(await mine.ask('/passkey/remove', { id: only?.id, alerts: here })).toEqual({
+          ok: true,
+          signedOut: true,
+        })
+        expect(await sentTo(here)).toEqual([])
+        expect(await sentTo(there)).toEqual(usedElsewhere ? [] : [userId])
+      }
     })
 
     it('nobody removes another person’s, and gets the answer for one that is gone', async () => {

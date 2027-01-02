@@ -8,6 +8,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { UserMenu } from '@/components/admin/user-menu'
+import { PairForm } from '@/components/auth/pair-form'
 import { SignOutButton } from '@/components/auth/sign-out-button'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { keepOnlyMyAlertsHere, stopPushOnThisBrowser } from '@/service/push-device'
@@ -186,6 +187,38 @@ describe('somebody signs in where alerts are on', () => {
     await vi.advanceTimersByTimeAsync(4_000)
     expect(unsubscribe).toHaveBeenCalledOnce()
     expect(done).toHaveBeenCalledOnce()
+  })
+})
+
+describe('a browser where alerts are on becomes the venue’s tablet', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['a right code ends them', true, 1],
+    ['a wrong one leaves them', false, 0],
+  ])('%s, and the server is told which they are', async (_what, ok, ended) => {
+    const { unsubscribe } = holding()
+    const asked = vi.fn<typeof fetch>(async (url) =>
+      Response.json(
+        String(url).endsWith('/alerts/mine') ? { mine: false } : { ok, error: 'code_wrong' },
+      ),
+    )
+    vi.stubGlobal('fetch', asked)
+    render(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <PairForm />
+      </NextIntlClientProvider>,
+    )
+    await userEvent.type(screen.getByLabelText(messages.pair.code), 'ABC-DEF-GHJ')
+    await userEvent.click(screen.getByRole('button', { name: messages.pair.go }))
+    if (ok) await waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
+    else await screen.findByRole('alert')
+    expect(asked.mock.calls[0]?.[0]).toBe('/api/auth/device/pair')
+    expect(JSON.parse(String(asked.mock.calls[0]?.[1]?.body))).toEqual({
+      code: 'ABC-DEF-GHJ',
+      alerts: ADDRESS,
+    })
+    expect(unsubscribe).toHaveBeenCalledTimes(ended)
   })
 })
 

@@ -24,7 +24,7 @@ import {
   type PhoneTrouble,
   passkeysHere,
   removePasskey,
-} from '@/lib/own-phone'
+} from '@/service/own-phone'
 
 import { stopPushOnThisBrowser } from '@/service/push-device'
 import { STAYS, useSignInAgain } from '@/service/use-settings-run'

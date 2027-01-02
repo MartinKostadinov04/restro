@@ -95,11 +95,11 @@ export async function endOwnPhone(scope: SettingsScope, phoneId: string): Promis
 
 /**
  * Deletes the sign-ins of passkeys that have ended. They are refused from the moment the passkey
- * ends (`keyHolds`), so this only tidies up, and may run again.
+ * ends (`keyHolds`), so this only tidies up, and may run again. Answers which they were.
  */
-export async function dropEndedSignIns(): Promise<void> {
+export async function dropEndedSignIns(): Promise<{ id: string; passkeyId: string | null }[]> {
   const db = getAuthDb()
-  await db
+  return db
     .delete(authSession)
     .where(
       and(
@@ -113,6 +113,7 @@ export async function dropEndedSignIns(): Promise<void> {
         ),
       ),
     )
+    .returning({ id: authSession.id, passkeyId: authSession.passkeyId })
 }
 
 /**

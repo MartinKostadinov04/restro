@@ -12,7 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { addPasskey, myPasskeys, passkeysHere, removePasskey } from '@/lib/own-phone'
+import { addPasskey, myPasskeys, passkeysHere, removePasskey } from '@/service/own-phone'
 import { stopPushOnThisBrowser } from '@/service/push-device'
 import { MESSAGES, renderWithIntl } from '@/test-utils'
 
@@ -35,7 +35,7 @@ vi.mock('@/lib/auth-client', () => ({
   },
 }))
 vi.mock('@/service/push-device', () => ({ stopPushOnThisBrowser: vi.fn(async () => undefined) }))
-vi.mock('@/lib/own-phone', () => ({
+vi.mock('@/service/own-phone', () => ({
   addPasskey: vi.fn(),
   myPasskeys: vi.fn(),
   passkeysHere: vi.fn(),
