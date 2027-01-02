@@ -1238,7 +1238,8 @@ async function moneySections(
     .limit(PAYMENTS_MAX_ROWS)
   // Who saw a refund that did not go through: the newest entry about it, if it says `seen` (#234);
   // a person's answer since makes it news again (#1290), as on Tonight.
-  const failedIds = refundRows.flatMap((row) => (row.failedAt === null ? [] : [row.refundId]))
+  const failed = refundRows.filter((row) => row.failedAt !== null)
+  const failedIds = failed.map((row) => row.refundId)
   const seenEntries =
     failedIds.length === 0
       ? []
@@ -1254,6 +1255,11 @@ async function moneySections(
           .where(
             and(
               eq(logEntries.venueId, venue.id),
+              // Every such entry names its payment, whose index serves the read.
+              inArray(
+                logEntries.paymentId,
+                failed.map((row) => row.paymentId),
+              ),
               inArray(logEntries.kind, [...FAILED_REFUND_SEEN_KINDS]),
               inArray(sql<string>`${logEntries.details} ->> 'refundId'`, failedIds),
             ),
