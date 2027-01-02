@@ -145,6 +145,7 @@ import {
   matchSentOrder,
   NO_TRY_ANSWERS,
   onOwnTable,
+  orderingPaused,
   PAYMENT_CONFIRM_MS,
   PAYMENT_LONG_WAIT_MS,
   type PAYMENT_STEP_NAMES,
@@ -1797,6 +1798,35 @@ async function route(
 }
 
 /**
+ * Counts the wait that `answer` tells of where it is over `PAYMENT_LONG_WAIT_MS` (#111): the Log's
+ * line carries `longWait` too.
+ */
+function countLongWait(
+  env: PaymentEnvironment,
+  payment: PaymentRow,
+  answer: Awaited<ReturnType<typeof route>>,
+  words: string,
+): void {
+  const { waitedMs } = answer.details
+  if (typeof waitedMs !== 'number' || waitedMs <= PAYMENT_LONG_WAIT_MS) return
+  env.log.info({ paymentId: payment.id, waitedMs }, words)
+}
+
+/**
+ * What became of a payment's move or entry at the POS. A long wait for a busy one is counted where
+ * the POS then said yes, or where the wait was used up; a payment something else ended tells of none.
+ */
+async function tellWrite(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  command: Record<string, unknown> & { readonly type: 'payment.isolated' | 'payment.entered' },
+): Promise<void> {
+  const answer = await route(env, target, command)
+  countLongWait(env, payment, answer, 'a payment waited long for a busy POS')
+}
+
+/**
  * The provider says a card was charged above its part, which core never records: since when is kept,
  * and Restro's team is told once, after 30 minutes (`payment.charge_refused`, #1290).
  */
@@ -1880,6 +1910,47 @@ async function releaseTurn(
 async function waitForTurn(env: PaymentEnvironment, target: PaymentJob): Promise<'wait'> {
   await queuePrepare(env, target, WAIT_SECONDS)
   return 'wait'
+}
+
+/** True while the payment's wait (`queueEndsAt`) still runs: it may ask the POS again. */
+const timeLeft = (env: PaymentEnvironment, payment: PaymentRow): boolean =>
+  payment.queueEndsAt !== null && env.now() < payment.queueEndsAt
+
+/** The POS said no because it is busy: nothing was written, and it may say yes in a moment. */
+const isBusy = (answer: { readonly outcome: string; readonly code: string | null }): boolean =>
+  (answer.outcome === 'refused' || answer.outcome === 'partly') && answer.code === BUSY_ANSWER
+
+/** The earlier calls of a write whose latest answer was "busy", and what comes of them now. */
+type AfterBusy =
+  | { readonly next: 'ask' | 'wait' }
+  /** Not asked again. `unrefused`: an earlier call may have been done (`callsOf`). */
+  | { readonly next: 'end'; readonly unrefused: boolean }
+
+/**
+ * Before a write the POS answered "busy" is sent again (#1521): everything that held before the
+ * first one has to hold still. `end` once the payment's wait is used up, or where it will never be
+ * charged. `wait` while ordering is paused here, as a payment waits for its payment table then.
+ * `ask` otherwise, a first call included: what the POS shows now is read by the write itself.
+ */
+async function afterBusy(
+  env: PaymentEnvironment,
+  target: PaymentJob,
+  payment: PaymentRow,
+  step: 'isolateLines' | 'addLines',
+): Promise<AfterBusy> {
+  const calls = await callsOf(env, target, step)
+  if (calls?.outcome !== 'refused' || calls.answer !== BUSY_ANSWER) return { next: 'ask' }
+  if (
+    !timeLeft(env, payment) ||
+    (await captureIsStopped(env, target)) ||
+    (await accountGone(env, target, payment))
+  ) {
+    return { next: 'end', unrefused: calls.unrefused }
+  }
+  const paused = await withTenant(env.pool, target.tenantId, (tx) =>
+    orderingPaused({ tx, venueId: target.venueId }, payment.tableId, payment.barId),
+  )
+  return { next: paused ? 'wait' : 'ask' }
 }
 
 /** Where the payment stands with the guests' own bill (D221): only a bill's payment ever takes it. */
@@ -2112,11 +2183,7 @@ async function claimTable(
     }
   }
   const claimed = await route(env, target, { type: 'payment.claim_table', freeTables: free })
-  const waitedMs = claimed.details.waitedMs
-  if (typeof waitedMs === 'number' && waitedMs > PAYMENT_LONG_WAIT_MS) {
-    // Counted (#111): the Log's `payment.state` line carries `longWait` too.
-    env.log.info({ paymentId: payment.id, waitedMs }, 'a payment waited long for a payment table')
-  }
+  countLongWait(env, payment, claimed, 'a payment waited long for a payment table')
   if (claimed.details.waiting === true) {
     await queuePrepare(env, target, WAIT_SECONDS)
     return 'wait'
@@ -2127,20 +2194,35 @@ async function claimTable(
 /**
  * `queued` with a table: under the real table's write turn, move the payment's lines onto its
  * payment table (`isolateLines`), then `payment.isolated`. Lines already there are an earlier
- * run's move that landed.
+ * run's move that landed. A POS that is busy is asked again while the payment's wait runs; between
+ * two tries the payment keeps its payment table, and nobody's turn (#1521).
  */
 const isolateStep: RouteStep = async (env, target, payment, deps) => {
+  const isolated = (answer: { readonly outcome: string; readonly code: string | null }) =>
+    tellWrite(env, target, payment, { type: 'payment.isolated', ...answer })
   const pos = await posOf(env, target, payment, deps)
   if (pos === null) {
     // No POS to read: after a move it did not plainly refuse, nothing shows that nothing moved.
     const earlier = await callsOf(env, target, 'isolateLines')
     const outcome = earlier?.unrefused === true ? 'partly' : 'refused'
-    await route(env, target, { type: 'payment.isolated', outcome, code: 'bill_closed' })
+    await isolated({ outcome, code: 'bill_closed' })
+    return 'next'
+  }
+  const again = await afterBusy(env, target, payment, 'isolateLines')
+  if (again.next === 'wait') return waitForTurn(env, target)
+  // Every move was plainly refused: nothing to look for, so a paused connection is not waited for.
+  if (again.next === 'end' && !again.unrefused) {
+    await isolated({ outcome: 'refused', code: BUSY_ANSWER })
     return 'next'
   }
   if (pos.paused) throw new PaymentStepRetry('the connection is paused')
-  const paymentTable = await paymentTableOf(env, target, payment)
   const sources = await sourcesOf(env, target, payment, pos)
+  if (again.next === 'end') {
+    const outcome = await stopped(true, sources, await ownLines(env, target))
+    await isolated({ outcome, code: BUSY_ANSWER })
+    return 'next'
+  }
+  const paymentTable = await paymentTableOf(env, target, payment)
   if (acrossTables(payment, sources)) {
     // One payment over several tables of a linked group (#542): each table's lines, under its turn.
     const outcome = await isolateAcross(env, target, payment, pos, sources, paymentTable)
@@ -2152,7 +2234,8 @@ const isolateStep: RouteStep = async (env, target, payment, deps) => {
       await queuePrepare(env, target, READ_BACK_SECONDS)
       return 'wait'
     }
-    await route(env, target, { type: 'payment.isolated', ...outcome })
+    if (isBusy(outcome) && timeLeft(env, payment)) return waitForTurn(env, target)
+    await isolated({ ...outcome })
     return 'next'
   }
   const fence = await takeTurn(env, target)
@@ -2166,7 +2249,8 @@ const isolateStep: RouteStep = async (env, target, payment, deps) => {
       await queuePrepare(env, target, READ_BACK_SECONDS)
       return 'wait'
     }
-    await route(env, target, { type: 'payment.isolated', ...outcome })
+    if (isBusy(outcome) && timeLeft(env, payment)) return await waitForTurn(env, target)
+    await isolated({ ...outcome })
     return 'next'
   } finally {
     await route(env, target, { type: 'payment.turn', release: fence })
@@ -2466,7 +2550,8 @@ type Entry = {
 /**
  * A pay-first payment `queued` with a table (#113): enter its sent order on the payment table
  * (`addLines`), then `payment.entered`. Only the payment table is written, which the payment
- * holds: the real table's turn is not taken.
+ * holds: the real table's turn is not taken. A POS that is busy is asked again while the payment's
+ * wait runs (#1521).
  */
 const enterStep: RouteStep = async (env, target, payment, deps) => {
   const pos = await posOf(env, target, payment, deps)
@@ -2477,6 +2562,18 @@ const enterStep: RouteStep = async (env, target, payment, deps) => {
       outcome: 'refused',
       billRef: null,
       code: 'pos_table_missing',
+    })
+    return 'next'
+  }
+  const again = await afterBusy(env, target, payment, 'addLines')
+  if (again.next === 'wait') return waitForTurn(env, target)
+  if (again.next === 'end') {
+    // The latest call is the only one that counts here: one with no answer is never sent again.
+    await tellWrite(env, target, payment, {
+      type: 'payment.entered',
+      outcome: 'refused',
+      billRef: null,
+      code: BUSY_ANSWER,
     })
     return 'next'
   }
@@ -2491,7 +2588,8 @@ const enterStep: RouteStep = async (env, target, payment, deps) => {
     await route(env, target, { type: 'payment.prices_changed', ...entry })
     return 'next'
   }
-  await route(env, target, { type: 'payment.entered', ...entry })
+  if (isBusy(entry) && timeLeft(env, payment)) return waitForTurn(env, target)
+  await tellWrite(env, target, payment, { type: 'payment.entered', ...entry })
   return 'next'
 }
 
@@ -3333,8 +3431,7 @@ async function moveLeft(
   }
   if (moved.outcome === 'moved') return { pos, paymentTable, code: null }
   // Somebody has the bill open at the till: it is asked again for as long as a queue lasts.
-  const patient = payment.queueEndsAt !== null && env.now() < payment.queueEndsAt
-  if (moved.outcome === 'refused' && moved.code === 'busy' && patient) {
+  if (moved.outcome === 'refused' && isBusy(moved) && timeLeft(env, payment)) {
     return { step: await waitForTurn(env, target) }
   }
   return { pos, paymentTable, code: moved.code ?? 'line_refused' }
