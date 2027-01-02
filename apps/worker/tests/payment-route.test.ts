@@ -4781,7 +4781,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           listedUnknown: false,
           looks: [],
         })
-        expect(await alertsOf(id)).toEqual(['payment_check_failed:alerts.answer'])
+        expect(await alertsOf(id)).toEqual(['payment_check_failed:calls.see'])
         expect(await ended(id)).toMatchObject({ back: true, form: false })
         expect(rowsOn(POS_TABLE)).toEqual(before)
         expect(await claims(id)).toEqual([false])
@@ -5952,7 +5952,7 @@ describe.skipIf(!hasDatabase)('the payment route', () => {
           expect(retries).toEqual([])
           const added = await alertsOf(id)
           expect(added).toContain('payment_outcome_unknown:null')
-          expect(added).toContain('payment_capture_failed:money.follow_up')
+          expect(added).toContain('payment_capture_failed:payments.todo_see')
         },
       )
 
